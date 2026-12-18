@@ -23,8 +23,8 @@ Load only what the current task needs:
 | File | Use it for |
 | --- | --- |
 | [references/photograph-engine.md](./references/photograph-engine.md) | Exact pipeline order, Recipe v2 schema, all global sliders, all 28 Looks + family/mood deltas, masks/groups, spots, geometry, frames, export |
-| [references/pass-playbook.md](./references/pass-playbook.md) | Per-pass diagnosis tables, parameter recipes, failure modes, rollback rules |
-| [references/genre-workflows.md](./references/genre-workflows.md) | Portrait, landscape, street, night, product, food, real-estate, wedding, wildlife, film-emulation starting points |
+| [references/pass-playbook.md](./references/pass-playbook.md) | Pass index + shared guide; load only [references/passes/pass-<N>.md](./references/passes/) for the current pass |
+| [references/genre-workflows.md](./references/genre-workflows.md) | Genre index; load only the relevant file under [references/genres/](./references/genres/) |
 | [references/aesthetics-and-ethics.md](./references/aesthetics-and-ethics.md) | What makes a photograph beautiful (T-008), consent/disclosure/ethics, capability boundary matrix, research gaps |
 | [references/database-index.md](./references/database-index.md) | Map of the 217-entry Knowledge Base: topics, categories, IDs |
 | [scripts/photograph_cli.mjs](./scripts/photograph_cli.mjs) | Inspect, render, auto-mask, match-vibe, validate, export, save-sidecar |
@@ -43,7 +43,7 @@ Inspect (visual + telemetry)
   -> Hypothesize one bounded delta
   -> Apply to recipe JSON
   -> Render via photograph_cli.mjs
-  -> Visually inspect rendered PNG + telemetry
+  -> Visually inspect rendered preview (.jpg) + telemetry
   -> Pass Gate
        PASS  -> advance to next pass
        FAIL  -> adjust and retry (max 2-3 attempts), or roll back to last good recipe
@@ -51,7 +51,7 @@ Inspect (visual + telemetry)
 
 Rules that make the loop work:
 
-1. **Inspect first, always.** Open the rendered PNG; check focal point,
+1. **Inspect first, always.** Open the rendered preview; check focal point,
    clipping, color, edges, and distractions at fit view and at 100% crops.
 2. **Bound every delta.** One domain and one knob's worth of intent per attempt
    (e.g. "lift shadows +25", not "fix exposure and grade"). Two changes = two
@@ -72,7 +72,7 @@ defect** appeared (halo, banding, blown highlights, clipped blacks, color cast,
 plastic texture, jagged mask edge, keystone error); the change serves the
 Pass-0 intent (not just "more contrast"); telemetry agrees (clipping is
 intentional, white balance plausible, histogram matches the intended key); and
-the rendered PNG was actually inspected.
+the rendered preview was actually inspected.
 
 If two attempts fail, stop pushing that slider, roll back to the checkpoint,
 and change approach (mask instead of global, curve instead of contrast,
@@ -82,7 +82,10 @@ different mask type) — or accept the current state and note the limitation.
 
 Run passes in order. Small edits can skip passes that do not apply, but never
 skip Pass 0, Pass 8, or Pass 9. Full per-pass recipes and failure tables live in
-[references/pass-playbook.md](./references/pass-playbook.md).
+[references/pass-playbook.md](./references/pass-playbook.md) (index; open only
+[references/passes/pass-<N>.md](./references/passes/) for the current pass and
+[00-shared.md](./references/passes/00-shared.md) for the shared CLI, telemetry
+glossary, pipeline order and key map).
 
 ### Pass 0 — Triage, Intent, Ethics
 
@@ -90,7 +93,8 @@ skip Pass 0, Pass 8, or Pass 9. Full per-pass recipes and failure tables live in
   not change.
 - **Do:**
   - Read the image (and `inspect` telemetry: dimensions, clipping, percentiles,
-    neutral balance, scene guess).
+    neutral balance, scene guess; add `--masks` only when you need sky/subject/skin
+    coverage numbers).
   - Write a one-sentence intent: subject, mood, destination (print, post,
     story, portfolio, client proof), and the single most important fix.
   - Classify use: creative / commercial / documentary / editorial. Check
@@ -151,7 +155,8 @@ skip Pass 0, Pass 8, or Pass 9. Full per-pass recipes and failure tables live in
   `edgeShift` (±50) / `edgeFeather` (0–100) on raster masks. Apply local
   `MaskAdj` fields only (16 fields; **no vibrance, curve, HSL, or grade**).
   Typical moves: subject exposure +0.15–0.5, sky exposure −0.15–−0.4 +
-  dehaze 10–20, background blur 30–60, radial dodge/burn ±0.1–0.3 EV.
+  dehaze 10–20, background blur 30–60, radial dodge/burn ±0.1–0.3 EV. Use
+  `inspect --masks` if you want sky/subject/skin coverage telemetry first.
 - **Inspect:** `--mask-overlay <idx:ruby|bw|outline>` and `--overlay-out` PNG;
   check edges at 100%, no halos, no spill onto the wrong region, boolean
   combinations behave as expected.
@@ -227,7 +232,9 @@ skip Pass 0, Pass 8, or Pass 9. Full per-pass recipes and failure tables live in
   `--q` (default 92), `--long <px>`, `--sharp 0..3` (output sharpening),
   `--target post|story` (1080×1350 / 1080×1920), `--layout pair|split`,
   `--no-exif` (strips EXIF), `--no-frame`. Default exports strip GPS because
-  EXIF is rebuilt from camera fields only.
+  EXIF is rebuilt from camera fields only. WebP export requires a browser engine
+  that can encode WebP; WebKit cannot, so the CLI fails clearly instead of
+  writing mislabeled PNG bytes — use `--fmt jpg` or `--fmt png`.
 - **Inspect:** Open the exported file, check dimensions, size, color, sharpening,
   frame/text, and that the original is untouched. Report what changed.
 - **Exit:** Export inspected and delivered; recipe/sidecar saved or handed back;
@@ -301,13 +308,17 @@ skip Pass 0, Pass 8, or Pass 9. Full per-pass recipes and failure tables live in
 ## CLI quick reference
 
 All commands accept `--photograph-dir <dir>` when the Photograph repo is not
-discoverable from the skill location.
+discoverable from the skill location. Browser commands auto-start and reuse a
+persistent, token-authenticated, idle-exiting session daemon that keeps one
+browser/page and up to 3 decoded photos warm (the first call pays startup; later
+calls skip browser launch and re-decode). Use `--no-session` to disable it and
+`session status|start|stop` to inspect or stop it.
 
 ```bash
-# Inspect telemetry and image facts
-node scripts/photograph_cli.mjs inspect <photo> [--recipe <file>] [--out-dir <dir>] [--long 1280] [--photograph-dir <dir>]
-# Render a preview (fit, clip overlay, mask overlay, before/after, 100% crop)
-node scripts/photograph_cli.mjs render <photo> --recipe <file> --out <preview.png> \
+# Inspect telemetry and image facts (--masks adds sky/subject/skin coverages)
+node scripts/photograph_cli.mjs inspect <photo> [--recipe <file>] [--out-dir <dir>] [--long 1280] [--masks] [--photograph-dir <dir>]
+# Render a preview (prefer .jpg: ~5x faster / ~6x smaller than PNG; PNG for lossless crops/overlays)
+node scripts/photograph_cli.mjs render <photo> --recipe <file> --out <preview.jpg> \
   [--long 1280] [--clip] [--mask-overlay <idx:ruby|bw|outline>] [--pair] [--split] \
   [--crop-100 <u,v[,size]>] [--photograph-dir <dir>]
 # Add an automatic or clicked mask to a recipe
@@ -324,10 +335,13 @@ node scripts/photograph_cli.mjs save-sidecar <photo> --recipe <file> [--force]
 node scripts/photograph_cli.mjs export <photo> --recipe <file> --out <file> \
   [--fmt jpg|png|webp] [--q 92] [--long <px>] [--sharp 0|1|2|3] \
   [--target post|story] [--layout pair|split] [--no-exif] [--no-frame] [--photograph-dir <dir>]
+# (webp only when the browser can encode it; WebKit fails clearly — use jpg/png)
+# Manage the persistent browser session
+node scripts/photograph_cli.mjs session status|start|stop [--photograph-dir <dir>]
 # Query the Knowledge Base
 python3 scripts/query_kb.py entry <E-xxx> ... | search "<query>" | pass <0..9> | mistakes [--pass <0..9>] | topics | gaps | stats [--json]
 # Install this skill
-./scripts/install.sh [--target antigravity|workspace|claude|codex|agents|all|<dir>] [--symlink|--copy] [--photograph-dir <path>] [--dry-run] [--uninstall]
+./scripts/install.sh [--target antigravity|workspace|claude|codex|agents|all|<dir>] [--symlink|--copy] [--photograph-dir <path>] [--dry-run] [--force] [--uninstall]
 ```
 
 ## Stop rules and handback

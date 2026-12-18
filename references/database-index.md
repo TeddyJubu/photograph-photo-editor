@@ -1,6 +1,12 @@
 # Photograph Knowledge Base — Complete Database Index
 
-Generated programmatically from `resources/photo-editing-database.sqlite` and synchronized 1:1 with `scripts/query_kb.py`. Every one of the **217 entries (`E-001`–`E-217`)** is listed below with its database metadata, assigned iterative pass (0–9), and Photograph Recipe v2 / CLI mapping.
+Generated from `resources/photo-editing-database.sqlite` and synchronized 1:1 with `scripts/query_kb.py`. Every one of the **217 entries (`E-001`–`E-217`)** is listed with its database metadata, assigned iterative pass (0–9), and Photograph Recipe v2 / CLI mapping.
+
+Regenerate after changing the mapping or database:
+
+```bash
+python3 scripts/build_database_index.py
+```
 
 Query full steps, settings, mistakes, and source citations on demand with:
 
@@ -9,6 +15,8 @@ python3 scripts/query_kb.py entry E-041
 python3 scripts/query_kb.py pass 2 --mistakes-only
 python3 scripts/query_kb.py search "skin tone"
 ```
+
+> Context tip: this full table is a human/offline reference. Agents should prefer `query_kb.py pass/search/entry` and load [pass-playbook.md](./pass-playbook.md) plus only the current pass file under [passes/](./passes/).
 
 ## Database totals
 
@@ -22,8 +30,6 @@ python3 scripts/query_kb.py search "skin tone"
 | Research gaps | 27 |
 
 ## Entries by Pass (0–9)
-
-Each entry is assigned one primary pass matching `scripts/query_kb.py pass <0..9>`. See [pass-playbook.md](./pass-playbook.md) for cross-pass guidance.
 
 | Pass | Name | Entries | native | partial | principle | external-only |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |

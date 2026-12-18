@@ -24,6 +24,7 @@ Options:
   --photograph-dir <dir> Record the Photograph repo path in <installed>/.photograph-dir
                          (auto-detected when this skill lives inside a Photograph repo)
   --dry-run              Print every action without changing the filesystem
+  --force                Allow replacing an existing real directory/file at the target
   --uninstall            Remove the installed symlink or directory
   -h, --help             Show this help
 
@@ -149,6 +150,7 @@ install_one() {
   local label="$1"
   local dest="$2"
   local base
+  local f
   base="$(basename "$dest")"
   [ "$base" = "$SKILL_NAME" ] || die "Refusing to install to $dest: basename must be $SKILL_NAME"
 
@@ -185,6 +187,7 @@ install_one() {
       fi
     else
       if [ -e "$dest" ]; then
+        [ "$FORCE" -eq 1 ] || die "Refusing to replace existing non-symlink target $dest; use --force or --uninstall first"
         act "[$label] remove existing $dest"
         if [ "$DRY_RUN" -eq 0 ]; then
           rm -rf -- "$dest"
@@ -197,7 +200,13 @@ install_one() {
       fi
     fi
   else
-    if [ -L "$dest" ] || [ -e "$dest" ]; then
+    if [ -L "$dest" ]; then
+      act "[$label] remove existing symlink $dest"
+      if [ "$DRY_RUN" -eq 0 ]; then
+        rm -f -- "$dest"
+      fi
+    elif [ -e "$dest" ]; then
+      [ "$FORCE" -eq 1 ] || die "Refusing to replace existing non-symlink target $dest; use --force or --uninstall first"
       act "[$label] remove existing $dest"
       if [ "$DRY_RUN" -eq 0 ]; then
         rm -rf -- "$dest"
@@ -213,8 +222,7 @@ install_one() {
       find "$dest" -name '*.pyc' -type f -delete 2>/dev/null || true
       find "$dest" -name '*.pyo' -type f -delete 2>/dev/null || true
       rm -rf -- "$dest/.git" "$dest/node_modules" "$dest/.cache" "$dest/.photograph-dir"
-      local f
-      for f in "$dest/scripts/query_kb.py" "$dest/scripts/install.sh" "$dest/scripts/photograph_cli.mjs"; do
+      for f in "$dest/scripts/query_kb.py" "$dest/scripts/install.sh" "$dest/scripts/photograph_cli.mjs" "$dest/scripts/build_database_index.py"; do
         if [ -f "$f" ]; then
           chmod +x "$f"
         fi
@@ -262,6 +270,7 @@ MODE="symlink"
 PHOTOGRAPH_DIR_ARG=""
 DRY_RUN=0
 UNINSTALL=0
+FORCE=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -293,6 +302,10 @@ while [ $# -gt 0 ]; do
       ;;
     --dry-run)
       DRY_RUN=1
+      shift
+      ;;
+    --force)
+      FORCE=1
       shift
       ;;
     --uninstall)

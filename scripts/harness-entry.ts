@@ -25,6 +25,7 @@ type OutFormat = 'png' | 'jpg' | 'webp'
 type DecodedPhoto = {
   session: EngineSession
   source: Source & { exif?: Exif }
+  bitmap: ImageBitmap
   grid: PixelGrid
   cpu: boolean
   label: string
@@ -41,6 +42,24 @@ type ParsedEdits = {
   flag: number
   label: string
   format: 'sidecar-v1' | 'sidecar-v2' | 'bare-recipe' | 'none'
+}
+
+let authToken = ''
+const PHOTO_CACHE = new Map<string, DecodedPhoto>()
+const MAX_PHOTO_CACHE = 3
+
+function setToken(args: { token?: string }): void {
+  authToken = typeof args.token === 'string' ? args.token : ''
+}
+
+function withToken(url: string): string {
+  if (!authToken) return url
+  return url + (url.includes('?') ? '&' : '?') + 'token=' + encodeURIComponent(authToken)
+}
+
+function disposeDecoded(dec: DecodedPhoto): void {
+  dec.session.dispose()
+  dec.bitmap.close()
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -90,7 +109,7 @@ function parseEditsInput(input: unknown): ParsedEdits {
 
 async function loadRecipeArg(hasRecipe: boolean): Promise<unknown | null> {
   if (!hasRecipe) return null
-  const res = await fetch('/recipe', { cache: 'no-store' })
+  const res = await fetch(withToken('/recipe'), { cache: 'no-store' })
   if (!res.ok) throw new Error(`Could not read recipe file (HTTP ${res.status}).`)
   const text = await res.text()
   try {
@@ -114,7 +133,17 @@ async function openDecoded(
   photoUrl: string,
   extInput: string | undefined,
   opts: { full?: boolean; long?: number } = {},
+  cacheKey?: string | null,
 ): Promise<DecodedPhoto> {
+  if (cacheKey) {
+    const cached = PHOTO_CACHE.get(cacheKey)
+    if (cached) {
+      // Refresh LRU order.
+      PHOTO_CACHE.delete(cacheKey)
+      PHOTO_CACHE.set(cacheKey, cached)
+      return cached
+    }
+  }
   const ext = (extInput || '').toLowerCase()
   if (!extensions.includes(ext)) {
     throw new Error(`Unsupported photo type ".${ext || '?'}" — choose a supported photo or camera RAW file.`)
@@ -124,8 +153,8 @@ async function openDecoded(
   const maxTex = gl ? (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number) || 4096 : 4096
   const cpu = !gl
   const full = !!opts.full
-  const long = full ? 0 : Math.min(maxTex, Math.max(2560, Math.floor(opts.long || 0)))
-  const res = await fetch(photoUrl, { cache: 'no-store' })
+  const requestLong = full ? 0 : Math.min(maxTex, Math.max(16, Math.floor(opts.long || 1280)))
+  const res = await fetch(withToken(photoUrl), { cache: 'no-store' })
   if (!res.ok) throw new Error(`Could not load photo (HTTP ${res.status}).`)
   const blob = await res.blob()
   const signal = new AbortController().signal
@@ -133,9 +162,11 @@ async function openDecoded(
   let bitmap: ImageBitmap
   let label = ''
   if (rawExtensions.includes(ext)) {
-    const raw = await developRaw(new Uint8Array(await blob.arrayBuffer()), signal, { long, maxTex, eightBit: cpu })
+    // Keep the existing RAW quality floor (2560) while honoring larger requests.
+    const rawLong = full ? 0 : Math.min(maxTex, Math.max(2560, requestLong))
+    const raw = await developRaw(new Uint8Array(await blob.arrayBuffer()), signal, { long: rawLong, maxTex, eightBit: cpu })
     try {
-      source = { ...sourceOfDecoded(raw, long || maxTex), exif: raw.exif }
+      source = { ...sourceOfDecoded(raw, rawLong || maxTex), exif: raw.exif }
       bitmap = raw.bitmap
       label = raw.preview ? 'Camera preview only' : 'RAW'
     } catch (error) {
@@ -147,7 +178,7 @@ async function openDecoded(
     bitmap = await createImageBitmap(blob, { imageOrientation: 'from-image' })
     const origW = bitmap.width
     const origH = bitmap.height
-    const scale = Math.min(1, (long || maxTex) / Math.max(origW, origH))
+    const scale = Math.min(1, (requestLong || maxTex) / Math.max(origW, origH))
     if (scale < 1) {
       const fullBitmap = bitmap
       try {
@@ -166,9 +197,10 @@ async function openDecoded(
   try {
     const grid = cpu ? cpuGrid(source) : session.analysisGrid()
     Object.assign(source, { stats: computeStats(grid.px, grid.w, grid.h) })
-    return {
+    const dec: DecodedPhoto = {
       session,
       source,
+      bitmap,
       grid,
       cpu,
       label,
@@ -177,10 +209,21 @@ async function openDecoded(
       w: source.w,
       h: source.h,
       close() {
-        session.dispose()
-        bitmap.close()
+        if (cacheKey) return
+        disposeDecoded(dec)
       },
     }
+    if (cacheKey) {
+      PHOTO_CACHE.set(cacheKey, dec)
+      while (PHOTO_CACHE.size > MAX_PHOTO_CACHE) {
+        const oldest = PHOTO_CACHE.keys().next().value as string | undefined
+        if (oldest == null) break
+        const evicted = PHOTO_CACHE.get(oldest)
+        PHOTO_CACHE.delete(oldest)
+        if (evicted) disposeDecoded(evicted)
+      }
+    }
+    return dec
   } catch (error) {
     session.dispose()
     bitmap.close()
@@ -213,11 +256,17 @@ async function encodeCanvas(canvas: HTMLCanvasElement, fmt: OutFormat, q = 0.92)
     canvas.toBlob(resolve, mime, fmt === 'png' ? undefined : clamp(q, 0.05, 1)),
   )
   if (!blob || !blob.size) throw new Error(`Could not encode ${fmt} image.`)
+  if (blob.type !== mime) {
+    if (fmt === 'webp') {
+      throw new Error('WebP encoding is not supported by this browser engine (it returned ' + (blob.type || 'unknown') + '). Use .jpg or .png instead.')
+    }
+    throw new Error(`Could not encode ${fmt} image (browser returned ${blob.type || 'unknown'}).`)
+  }
   return blob
 }
 
 async function uploadBlob(key: string, blob: Blob): Promise<void> {
-  const res = await fetch('/__upload?key=' + encodeURIComponent(key), {
+  const res = await fetch(withToken('/__upload?key=' + encodeURIComponent(key)), {
     method: 'POST',
     headers: { 'content-type': blob.type || 'application/octet-stream' },
     body: blob,
@@ -226,7 +275,7 @@ async function uploadBlob(key: string, blob: Blob): Promise<void> {
 }
 
 async function uploadText(key: string, text: string): Promise<void> {
-  const res = await fetch('/__upload?key=' + encodeURIComponent(key), {
+  const res = await fetch(withToken('/__upload?key=' + encodeURIComponent(key)), {
     method: 'POST',
     headers: { 'content-type': 'text/plain;charset=utf-8' },
     body: text,
@@ -439,25 +488,33 @@ async function inspectPhoto(args: {
   photoExt?: string
   hasRecipe?: boolean
   long?: number
+  masks?: boolean
+  photoKey?: string | null
   originalKey?: string | null
   clippingKey?: string | null
+  token?: string
 }) {
+  setToken(args)
   const long = clamp(Math.round(args.long ?? 1280), 16, 16384)
-  const dec = await openDecoded('/photo', args.photoExt, { long })
+  const cacheKey = args.photoKey ? `${args.photoKey}|${long}` : null
+  const dec = await openDecoded('/photo', args.photoExt, { long }, cacheKey)
   try {
     const input = parseEditsInput(await loadRecipeArg(!!args.hasRecipe))
     const { session, source, grid, cpu } = dec
-    const stats = computeStats(grid.px, grid.w, grid.h)
+    const stats = (source.stats as ReturnType<typeof computeStats> | undefined) ?? computeStats(grid.px, grid.w, grid.h)
     const scene = sceneGuess(stats)
     const auto = autoParams(stats)
     const level = autoLevel(grid)
     const focus = focusScore(grid)
     const { hist: _hist, ...statsReport } = stats
     const clipping = exactClipping(grid.px, grid.w, grid.h)
-    const masks: Record<string, { cover: number; ym?: number }> = {}
-    for (const kind of ['sky', 'subject', 'skin'] as const) {
-      const d = session.detectMask(kind)
-      masks[kind] = d.ym != null ? { cover: round(d.cover, 4), ym: round(d.ym, 4) } : { cover: round(d.cover, 4) }
+    let masks: Record<string, { cover: number; ym?: number }> | null = null
+    if (args.masks) {
+      masks = {}
+      for (const kind of ['sky', 'subject', 'skin'] as const) {
+        const d = session.detectMask(kind)
+        masks[kind] = d.ym != null ? { cover: round(d.cover, 4), ym: round(d.ym, 4) } : { cover: round(d.cover, 4) }
+      }
     }
     let outputs: { width: number; height: number } | null = null
     if (args.originalKey || args.clippingKey) {
@@ -488,7 +545,14 @@ async function inspectPhoto(args: {
       outputs = { width: w, height: h }
     }
     return {
-      size: { width: dec.w, height: dec.h, origWidth: dec.origW, origHeight: dec.origH },
+      size: {
+        width: dec.origW,
+        height: dec.origH,
+        previewWidth: dec.w,
+        previewHeight: dec.h,
+        origWidth: dec.origW,
+        origHeight: dec.origH,
+      },
       cpu,
       label: dec.label,
       exif: source.exif ?? null,
@@ -516,10 +580,14 @@ async function renderPhoto(args: {
   crop100?: { u: number; v: number; size: number } | null
   uploadKey: string
   outFormat?: string
+  photoKey?: string | null
+  token?: string
 }) {
+  setToken(args)
   const long = clamp(Math.round(args.long ?? 1280), 16, 16384)
   const crop = args.crop100 ?? null
-  const dec = await openDecoded('/photo', args.photoExt, crop ? { full: true } : { long })
+  const cacheKey = !crop && args.photoKey ? `${args.photoKey}|${long}` : null
+  const dec = await openDecoded('/photo', args.photoExt, crop ? { full: true } : { long }, cacheKey)
   try {
     const input = parseEditsInput(await loadRecipeArg(!!args.hasRecipe))
     const recipe = input.recipe
@@ -632,8 +700,13 @@ async function autoMask(args: {
   name?: string | null
   recipeUploadKey: string
   overlayKey?: string | null
+  photoKey?: string | null
+  token?: string
 }) {
-  const dec = await openDecoded('/photo', args.photoExt, { long: 2560 })
+  setToken(args)
+  const maskLong = 1280
+  const cacheKey = args.photoKey ? `${args.photoKey}|${maskLong}` : null
+  const dec = await openDecoded('/photo', args.photoExt, { long: maskLong }, cacheKey)
   try {
     const input = parseEditsInput(await loadRecipeArg(!!args.hasRecipe))
     const { session, source, cpu } = dec
@@ -749,11 +822,15 @@ async function matchVibePhoto(args: {
   targetExt?: string
   hasRecipe?: boolean
   recipeUploadKey: string
+  photoKey?: string | null
+  refKey?: string | null
+  token?: string
 }) {
-  const ref = await openDecoded('/ref-photo', args.refExt, { long: 1280 })
+  setToken(args)
+  const ref = await openDecoded('/ref-photo', args.refExt, { long: 1280 }, args.refKey ? `${args.refKey}|1280` : null)
   let target: DecodedPhoto | null = null
   try {
-    target = await openDecoded('/photo', args.targetExt, { long: 1280 })
+    target = await openDecoded('/photo', args.targetExt, { long: 1280 }, args.photoKey ? `${args.photoKey}|1280` : null)
     const input = parseEditsInput(await loadRecipeArg(!!args.hasRecipe))
     const next = matchVibe(ref.grid, target.grid, input.recipe)
     const sidecarText = serializeSidecar({
@@ -800,7 +877,9 @@ async function exportPhoto(args: {
   exif?: boolean
   frame?: boolean
   uploadKey: string
+  token?: string
 }) {
+  setToken(args)
   const dec = await openDecoded('/photo', args.photoExt, { full: true })
   try {
     const input = parseEditsInput(await loadRecipeArg(!!args.hasRecipe))
@@ -817,6 +896,12 @@ async function exportPhoto(args: {
     if (args.target) options.target = args.target
     if (args.layout) options.layout = args.layout
     const result = await renderExport(dec.source, input.recipe, options)
+    if (result.fmt !== fmt) {
+      if (fmt === 'webp') {
+        throw new Error('WebP export is not supported by this browser engine (it produced ' + result.fmt + '). Use --fmt jpg or png instead.')
+      }
+      throw new Error(`Requested ${fmt} export but the browser engine produced ${result.fmt}.`)
+    }
     await uploadBlob(args.uploadKey, result.blob)
     return {
       fmt: result.fmt,

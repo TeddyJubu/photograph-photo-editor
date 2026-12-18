@@ -612,7 +612,7 @@ source UV.
 
 | Option | Values / default | Behavior |
 | --- | --- | --- |
-| `fmt` | `jpg` (default), `png`, `webp` | PNG ignores `q`; JPEG/WebP use `q/100` (engine default 90; CLI default `--q 92`). |
+| `fmt` | `jpg` (default), `png`, `webp` | PNG ignores `q`; JPEG/WebP use `q/100` (engine default 90; CLI default `--q 92`). WebP requires a browser canvas encoder (WebKit returns PNG; the CLI verifies `blob.type` and fails clearly instead of writing mislabeled bytes). |
 | `q` | 1..100 | Encoder quality. |
 | `maxBytes` | number | JPEG/WebP bisection between 0.35 and min(0.98, q/100), then downscales if still too big. |
 | `long` | pixels | Long edge cap; full size if omitted; capped 16384 (4096 CPU). Minimum 8 px. |

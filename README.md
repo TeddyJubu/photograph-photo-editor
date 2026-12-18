@@ -21,7 +21,7 @@ The skill turns any coding or assistant agent into a careful photo editor:
 ## How the 10-pass iterative loop works
 
 Every pass runs the same closed loop — **Inspect → Hypothesize a bounded delta
-→ Apply to recipe JSON → Render via the CLI → Visually inspect the PNG +
+→ Apply to recipe JSON → Render via the CLI → Visually inspect the preview (.jpg) +
 telemetry → Pass Gate** (retry up to 2–3× or roll back if degraded). Only one
 major editing domain changes per iteration.
 
@@ -47,14 +47,17 @@ Full workflow rules, guardrails, and the CLI contract live in
 - [Engine reference](./references/photograph-engine.md) — pipeline order,
   Recipe v2 schema, all sliders, all 28 Looks + family/mood deltas, masks and
   boolean groups, spots, geometry, frames, export.
-- [Pass playbook](./references/pass-playbook.md) — per-pass diagnosis tables
-  and parameter recipes.
-- [Genre workflows](./references/genre-workflows.md) — portrait, landscape,
+- [Pass playbook](./references/pass-playbook.md) — index + shared guide;
+  per-pass files under [references/passes/](./references/passes/) (load only the
+  current pass) with diagnosis tables and parameter recipes.
+- [Genre workflows](./references/genre-workflows.md) — index; per-genre files
+  under [references/genres/](./references/genres/) for portrait, landscape,
   street, night, product, food, real estate, wedding, wildlife, film looks.
 - [Aesthetics and ethics](./references/aesthetics-and-ethics.md) — what makes
   a photograph beautiful (32 entries), consent/disclosure rules, capability
   boundary matrix, research gaps.
-- [Database index](./references/database-index.md) — knowledge base map.
+- [Database index](./references/database-index.md) — generated 217-entry map
+  (`python3 scripts/build_database_index.py` regenerates it from the SQLite KB).
 
 ## Installation
 
@@ -69,6 +72,7 @@ Targets and options (exact contract):
                      [--symlink|--copy] \
                      [--photograph-dir <path>] \
                      [--dry-run] \
+                     [--force] \
                      [--uninstall]
 ```
 
@@ -80,27 +84,29 @@ Targets and options (exact contract):
 - `--photograph-dir` — point at the Photograph engine checkout when it is not
   discoverable from the install location.
 - `--dry-run` — show what would happen without touching anything.
+- `--force` — allow replacing an existing non-symlink directory/file at the
+  target (without it, install refuses to delete a real directory).
 - `--uninstall` — remove a previous install.
 
 ## Photograph CLI examples
 
 ```sh
-# 1. Inspect telemetry (dimensions, histogram, neutral balance, scene guess)
+# 1. Inspect telemetry (dimensions, histogram, neutral balance, scene guess; --masks adds coverages)
 node scripts/photograph_cli.mjs inspect DSC_0042.CR3
 
-# 2. Render a preview of the current recipe, with clipping overlay
+# 2. Render a preview of the current recipe, with clipping overlay (.jpg is ~5x faster / ~6x smaller)
 node scripts/photograph_cli.mjs render DSC_0042.CR3 --recipe recipe.json \
-  --out preview.png --clip
+  --out preview.jpg --clip
 
 # 3. Pass 4: add a sky mask, refined edges, and check it
 node scripts/photograph_cli.mjs auto-mask DSC_0042.CR3 --recipe recipe.json \
   --kind sky --refine --name Sky --out-recipe recipe.json --overlay-out sky.png
 node scripts/photograph_cli.mjs render DSC_0042.CR3 --recipe recipe.json \
-  --out preview.png --mask-overlay 0:ruby
+  --out preview.jpg --mask-overlay 0:ruby
 
 # 4. Pass 8: before/after comparison
 node scripts/photograph_cli.mjs render DSC_0042.CR3 --recipe recipe.json \
-  --out ba.png --pair
+  --out ba.jpg --pair
 
 # 5. Batch: match a frame to the group anchor's grade
 node scripts/photograph_cli.mjs match-vibe anchor.jpg DSC_0043.CR3 \
@@ -111,10 +117,15 @@ node scripts/photograph_cli.mjs validate recipe.json
 node scripts/photograph_cli.mjs save-sidecar DSC_0042.CR3 --recipe recipe.json --force
 node scripts/photograph_cli.mjs export DSC_0042.CR3 --recipe recipe.json \
   --out DSC_0042-post.jpg --fmt jpg --q 92 --sharp 2 --target post
+
+# Session: browser commands auto-reuse a persistent daemon (first call starts it)
+node scripts/photograph_cli.mjs session status   # start | stop; --no-session disables
 ```
 
 All commands accept `--photograph-dir <dir>` when the Photograph repo is not
-discoverable. Full flag contract is in [`SKILL.md`](./SKILL.md).
+discoverable. WebP export/render requires a browser canvas encoder; WebKit cannot
+encode WebP, so the CLI fails clearly instead of writing PNG bytes with a `.webp`
+extension — use JPEG or PNG. Full flag contract is in [`SKILL.md`](./SKILL.md).
 
 ## Knowledge Base CLI examples
 
@@ -136,15 +147,21 @@ photograph-photo-editor/
 ├── README.md
 ├── references/
 │   ├── photograph-engine.md          # engine ground truth
-│   ├── pass-playbook.md              # per-pass recipes and failure modes
-│   ├── genre-workflows.md            # genre starting points
+│   ├── pass-playbook.md              # pass index + shared guide
+│   ├── passes/00-shared.md           # CLI, telemetry glossary, pipeline, key map
+│   ├── passes/pass-0.md … pass-9.md  # one file per pass (load only current)
+│   ├── genre-workflows.md            # genre index
+│   ├── genres/01-…md … 10-…md        # one file per genre (load only relevant)
 │   ├── aesthetics-and-ethics.md      # T-008, ethics, capability matrix, gaps
-│   └── database-index.md            # knowledge base map
+│   └── database-index.md             # generated knowledge base map
 ├── scripts/
-│   ├── photograph_cli.mjs            # inspect/render/auto-mask/match-vibe/
-│   │                                 # validate/export/save-sidecar
+│   ├── photograph_cli.mjs            # CLI entry: commands + handlers
+│   ├── lib/common.mjs                # constants, paths, cache, bundle builder
+│   ├── lib/browser.mjs               # loopback server, session daemon, runner
+│   ├── lib/sidecar.mjs               # sanitize-diff validation + sidecar save
 │   ├── harness-entry.ts              # Vite-bundled browser engine bridge
 │   ├── query_kb.py                   # knowledge base queries
+│   ├── build_database_index.py       # regenerates database-index.md
 │   └── install.sh                    # installer for agent targets
 └── resources/
     └── photo-editing-database.sqlite # 217-entry photo-editing KB

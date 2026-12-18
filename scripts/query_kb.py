@@ -295,6 +295,10 @@ def extract_global_flags(argv):
     i = 0
     while i < len(argv):
         arg = argv[i]
+        if arg == "--":
+            rest.append("--")
+            rest.extend(argv[i + 1:])
+            break
         if arg == "--json":
             json_mode = True
         elif arg == "--db":
@@ -319,6 +323,7 @@ def open_db(db_path):
         conn = sqlite3.connect(uri, uri=True)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA query_only = ON")
         conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
         return conn
     except sqlite3.Error as exc:
@@ -452,7 +457,7 @@ def cmd_stats(conn, as_json):
     db_ids = {
         row["id"] for row in conn.execute("SELECT id FROM entries ORDER BY id")
     }
-    mapped_ids = set(MAPPING_KEYS())
+    mapped_ids = set(MAPPING)
     unmapped = sorted(db_ids - mapped_ids)
     unknown = sorted(mapped_ids - db_ids)
 
@@ -519,10 +524,6 @@ def cmd_stats(conn, as_json):
         print(f"  Status: {'VERIFIED' if verified else 'FAILED'}")
     if not verified:
         sys.exit(1)
-
-
-def MAPPING_KEYS():
-    return MAPPING.keys()
 
 
 def cmd_topics(conn, as_json):
@@ -708,23 +709,26 @@ def cmd_search(conn, args, as_json):
         if args.support and support != args.support:
             continue
         other_names = json.loads(row["other_names"])
+        name_text = row["name"].lower()
+        other_text = " ".join(other_names).lower()
+        category_text = row["category"].lower()
+        summary_text = row["summary"].lower()
         fields = [
-            ("name", row["name"], 10.0),
-            ("other_names", " ".join(other_names), 8.0),
-            ("category", row["category"], 4.0),
-            ("summary", row["summary"], 3.0),
-            ("why_it_works", row["why_it_works"], 2.0),
-            ("when_to_use", row["when_to_use"], 2.0),
-            ("settings", row["settings"], 1.5),
-            ("steps", " ".join(steps_by_entry.get(eid, [])), 1.5),
-            ("mistakes", " ".join(mistakes_by_entry.get(eid, [])), 1.5),
+            (name_text, 10.0),
+            (other_text, 8.0),
+            (category_text, 4.0),
+            (summary_text, 3.0),
+            (row["why_it_works"].lower(), 2.0),
+            (row["when_to_use"].lower(), 2.0),
+            (row["settings"].lower(), 1.5),
+            (" ".join(steps_by_entry.get(eid, [])).lower(), 1.5),
+            (" ".join(mistakes_by_entry.get(eid, [])).lower(), 1.5),
         ]
-        lowered = [(name, text.lower(), weight) for name, text, weight in fields]
         score = 0.0
         matched = 0
         for token in tokens:
             token_score = 0.0
-            for _, text, weight in lowered:
+            for text, weight in fields:
                 count = text.count(token)
                 if count:
                     token_score += weight * min(count, 3)
@@ -735,11 +739,11 @@ def cmd_search(conn, args, as_json):
             continue
         score *= (matched / len(tokens)) ** 2
         phrase = query.lower()
-        if phrase in lowered[0][1]:
+        if phrase in name_text:
             score += 30.0
-        elif phrase in lowered[3][1]:
+        elif phrase in summary_text:
             score += 10.0
-        elif phrase in lowered[1][1]:
+        elif phrase in other_text:
             score += 8.0
         results.append(
             {
