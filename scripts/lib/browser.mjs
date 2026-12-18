@@ -609,6 +609,15 @@ export async function runDaemon({ socketPath, tokenFile, photographDir }) {
       daemonState.uploads.clear()
       return { ok: true, result, written }
     } catch (error) {
+      // A crashed/closed page cannot serve later requests; drop the engine so the
+      // next request starts a fresh browser.
+      try {
+        if ((page && page.isClosed?.()) || (browser && browser.isConnected?.() === false)) {
+          await closeEngine()
+        }
+      } catch {
+        // Best-effort reset.
+      }
       if (error instanceof CliError) {
         return { ok: false, error: { message: error.message, exitCode: error.exitCode } }
       }
