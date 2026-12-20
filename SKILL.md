@@ -26,6 +26,7 @@ Load only what the current task needs:
 | [references/pass-playbook.md](./references/pass-playbook.md) | Pass index + shared guide; load only [references/passes/pass-<N>.md](./references/passes/) for the current pass |
 | [references/genre-workflows.md](./references/genre-workflows.md) | Genre index; load only the relevant file under [references/genres/](./references/genres/) |
 | [references/aesthetics-and-ethics.md](./references/aesthetics-and-ethics.md) | What makes a photograph beautiful (T-008), consent/disclosure/ethics, capability boundary matrix, research gaps |
+| [references/in-app-assistant.md](./references/in-app-assistant.md) | Compact pass guide bundled into the Photograph app's built-in assistant system prompt (keep it short; it ships with every request) |
 | [references/database-index.md](./references/database-index.md) | Map of the 217-entry Knowledge Base: topics, categories, IDs |
 | [scripts/photograph_cli.mjs](./scripts/photograph_cli.mjs) | Inspect, render, auto-mask, match-vibe, validate, export, save-sidecar |
 | [scripts/query_kb.py](./scripts/query_kb.py) | Query the SQLite Knowledge Base by entry, pass, mistake, topic, gap |
@@ -275,11 +276,18 @@ glossary, pipeline order and key map).
 - **10-mask slot budget.** `MAX_MASKS = 10` counts every mask **and** every
   boolean component (`add`/`sub`/`int`). The 11th is dropped. Plan slots
   before adding masks; reuse or combine.
-- **`MaskAdj` has 16 fields only:** `exposure`, `contrast`, `highlights`,
+- **`MaskAdj` has 16 fields only:** `exposure` (`[-4, 4]`, narrower than global `[-5, 5]`), `contrast`, `highlights`,
   `shadows`, `whites`, `blacks`, `temp`, `tint`, `hue`, `saturation`,
-  `texture`, `clarity`, `dehaze`, `sharpen`, `noise`, `blur` — **no local
+  `texture`, `clarity`, `dehaze`, `sharpen`, `noise` (`[0, 100]`), `blur` (`[0, 100]`) — **no local
   vibrance, curve, HSL, grade, or look**. Use `saturation`/`hue` locally, or a
   `type: "layer"` adjustment layer for local tone with boolean components.
+- **In-app assistant contract:** Sends an EXIF-free preview (up to `1280 px`),
+  privacy-safe telemetry (percentiles, clipping, WB clues, scene flags, detector
+  coverages, active built-in look, geometry, mask counts/types only — never EXIF,
+  paths, mask names, or text content), and bounded multi-turn history. Cards
+  accept global sliders, `look`, `straighten` (`"auto"` or degrees), and local
+  `mask` (`"sky"`, `"subject"`, `"background"`, `"skin"`, `"selection"`) with
+  `maskDelta` (exposure `[-4, 4]`). Prose-only replies display directly for Q&A.
 - **48-spot cap.** `MAX_SPOTS = 48` heal/clone spots, applied in source space
   before noise reduction. No generative removal.
 - **Looks are additive, not presets.** `lookAmt` scales the Look's `adj`,
